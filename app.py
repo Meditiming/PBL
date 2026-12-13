@@ -1,11 +1,13 @@
 # ============================================================
-# B반 워킹데이터 · PBL 대시보드 v1
+# B반 워킹데이터 · PBL 대시보드 최종
 # 질문: 걷기 실천율이 높은 시군구일수록 비만율은 낮을까?
 # 출처: 질병관리청 「지역사회건강조사」 2023~2025, KOSIS 국가통계포털
 # ============================================================
 import numpy as np
 import pandas as pd
 import plotly.express as px
+import plotly.graph_objects as go
+from plotly.subplots import make_subplots
 import streamlit as st
 
 # ---------- 1. 페이지 설정 (맨 처음에 와야 함) ----------
@@ -44,10 +46,22 @@ def kpi(f):
 
 
 def chart_sido_bar(f):
-    """근거 1: 시도별 평균 비만율 막대 그래프."""
+    """근거 1: 시도별 평균 비만율 막대 그래프. 선택한 지역 전체 평균을 점선으로 보여 준다."""
     g = f.groupby("시도", as_index=False)["비만율"].mean().round(1).sort_values("비만율")
-    fig = px.bar(g, x="시도", y="비만율", text="비만율", title="근거 1 · 시도별 평균 비만율 (%)")
-    fig.update_layout(xaxis_title="", yaxis_title="평균 비만율 (%)")
+    avg = round(float(f["비만율"].mean()), 1) if len(f) else 0.0
+    g["구분"] = np.where(g["비만율"] > avg, "평균보다 높음", "평균 이하")
+    fig = px.bar(
+        g, x="시도", y="비만율", text="비만율", color="구분",
+        color_discrete_map={"평균 이하": "#4C8BF5", "평균보다 높음": "#E4572E"},
+        category_orders={"시도": g["시도"].tolist()},
+        title="근거 1 · 시도별 평균 비만율 (%)",
+    )
+    fig.update_traces(textposition="inside", insidetextanchor="middle")
+    if len(f):
+        fig.add_hline(y=avg, line_dash="dash", line_color="black",
+                      annotation_text=f"선택 지역 평균 {avg}%", annotation_position="top left")
+    fig.update_layout(xaxis_title="", yaxis_title="평균 비만율 (%)", legend_title_text="",
+                      legend=dict(orientation="h", y=-0.3))
     return fig
 
 
@@ -73,13 +87,34 @@ def chart_scatter(f):
 
 
 def chart_trend(f):
-    """근거 3: 연도별 평균 비만율과 걷기 실천율 선 그래프."""
+    """근거 3: 연도별 평균 비만율과 걷기 실천율을 나란히 놓은 선 그래프."""
     g = f.groupby("연도", as_index=False)[["비만율", "걷기실천율"]].mean().round(1)
-    long = g.melt(id_vars="연도", var_name="지표", value_name="평균(%)")
-    fig = px.line(long, x="연도", y="평균(%)", color="지표", markers=True, title="근거 3 · 연도별 추이")
+    # 두 값의 크기가 달라 한 그래프에 그리면 변화가 평평해 보이므로 칸을 나눈다.
+    fig = make_subplots(rows=1, cols=2, subplot_titles=("평균 비만율 (%)", "평균 걷기 실천율 (%)"))
+    fig.add_trace(go.Scatter(x=g["연도"], y=g["비만율"], name="비만율", mode="lines+markers+text",
+                             text=g["비만율"], textposition="top center", line=dict(color="#E4572E")),
+                  row=1, col=1)
+    fig.add_trace(go.Scatter(x=g["연도"], y=g["걷기실천율"], name="걷기 실천율", mode="lines+markers+text",
+                             text=g["걷기실천율"], textposition="top center", line=dict(color="#4C8BF5")),
+                  row=1, col=2)
     fig.update_xaxes(dtick=1)
-    fig.update_layout(legend=dict(orientation="h", y=-0.25))
+    fig.update_yaxes(tickformat=".1f")
+    fig.update_layout(title="근거 3 · 연도별 추이", showlegend=False)
     return fig
+
+
+def conclusion_text(f):
+    """선택한 데이터로 질문에 대한 한 줄 답을 만든다."""
+    if len(f) < 10 or f["걷기실천율"].nunique() < 2:
+        return "선택한 데이터가 10행보다 적어 걷기 실천율과 비만율의 관계를 계산할 수 없습니다."
+    r = f["걷기실천율"].corr(f["비만율"])
+    if r <= -0.2:
+        msg = "걷기 실천율이 높은 지역일수록 비만율이 낮은 경향이 있습니다."
+    elif r >= 0.2:
+        msg = "걷기 실천율이 높은 지역일수록 비만율도 높은 경향이 있습니다."
+    else:
+        msg = "걷기 실천율과 비만율 사이에 뚜렷한 관계가 보이지 않습니다."
+    return f"선택한 지역에서 걷기 실천율과 비만율의 상관계수는 r = {r:.2f}입니다. {msg} (상관은 원인을 뜻하지 않습니다.)"
 
 
 # ---------- 4. 화면 ----------
@@ -113,12 +148,15 @@ c1.metric("선택한 지역 수", f"{k['지역 수']}곳")
 c2.metric("평균 비만율", f"{k['평균 비만율']}%")
 c3.metric("평균 걷기 실천율", f"{k['평균 걷기 실천율']}%")
 
-# 4-5. 차트 (근거 1 → 근거 2 · 3)
+# 4-5. 질문에 대한 한 줄 답
+st.info(conclusion_text(f))
+
+# 4-6. 차트 (근거 1 → 근거 2 · 3)
 st.plotly_chart(chart_sido_bar(f), width="stretch")
 left, right = st.columns(2)
 left.plotly_chart(chart_scatter(f), width="stretch")
 right.plotly_chart(chart_trend(f), width="stretch")
 
-# 4-6. 데이터 보기 (접기)
+# 4-7. 데이터 보기 (접기)
 with st.expander("데이터 보기"):
     st.dataframe(f, width="stretch", hide_index=True)
